@@ -1,0 +1,10 @@
+{
+  "source_ip": "10.0.0.1",
+  "destination_ip": "10.0.0.2",
+  "alert_type": "Port Scan",
+  "severity": "medium",
+  "timestamp": "2026-11-18T14:02:11Z",
+  "snort_sid": 1000001,
+  "message": "TCP SYN scan detected: 120 ports probed in 4 seconds",
+  "evidence": {"ports_probed": 120, "window_seconds": 4, "protocol": "TCP"}
+}

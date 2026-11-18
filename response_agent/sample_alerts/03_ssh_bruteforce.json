@@ -1,0 +1,10 @@
+{
+  "source_ip": "10.0.0.1",
+  "destination_ip": "10.0.0.2",
+  "alert_type": "SSH Brute Force",
+  "severity": "high",
+  "timestamp": "2026-11-18T14:05:02Z",
+  "snort_sid": 1000003,
+  "message": "40 SSH connection attempts in 30 seconds",
+  "evidence": {"attempts": 40, "window_seconds": 30, "dst_port": 22}
+}

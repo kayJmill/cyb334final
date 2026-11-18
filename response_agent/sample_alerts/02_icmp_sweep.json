@@ -1,0 +1,10 @@
+{
+  "source_ip": "10.0.0.1",
+  "destination_ip": "10.0.0.3",
+  "alert_type": "ICMP Ping Sweep",
+  "severity": "low",
+  "timestamp": "2026-11-18T14:03:40Z",
+  "snort_sid": 1000002,
+  "message": "ICMP echo requests to 6 hosts in 2 seconds",
+  "evidence": {"hosts_probed": 6, "window_seconds": 2, "protocol": "ICMP"}
+}
