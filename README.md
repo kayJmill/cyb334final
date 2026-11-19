@@ -154,7 +154,7 @@ and return a decision.
 |---|---|
 | Mininet topology (3 hosts, 1 switch) | Done |
 | Approved scan execution + target validation | Done. Offline tests pass; real-lab h1 test passed (scans verified from 10.0.0.1) |
-| Shared JSON schema (`schemas.py`) | Next (P4) |
+| Shared JSON schema (`schemas.py`) | Done (P4) |
 | Central logger (`logger.py`) | Next (P4) |
 | Snort3 rules and config | P2 |
 | Attack Agent | P1 |
