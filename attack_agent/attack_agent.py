@@ -186,6 +186,10 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
 ]
+# Scapy tools are OFF by default: outside h1 they would send packets on the
+# VM's real network. Set ATTACK_ENABLE_SCAPY=1 to turn them back on.
+if os.environ.get("ATTACK_ENABLE_SCAPY", "0") != "1":
+    TOOLS = [t for t in TOOLS if not t["name"].startswith("scapy_")]
 SCAN_TOOLS = [t["name"] for t in TOOLS if t["name"] != "finish"]
 
 
@@ -404,6 +408,8 @@ EXECUTORS: dict[str, Callable[..., tuple[str, list[dict[str, Any]]]]] = {
     "scapy_arp_scan": tool_scapy_arp_scan,
     "scapy_syn_probe": tool_scapy_syn_probe,
 }
+if os.environ.get("ATTACK_ENABLE_SCAPY", "0") != "1":
+    EXECUTORS = {k: v for k, v in EXECUTORS.items() if not k.startswith("scapy_")}
 
 
 # --------------------------------------------------------------------------- #

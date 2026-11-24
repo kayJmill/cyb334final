@@ -20,6 +20,7 @@ Security model
 """
 import ipaddress
 import os
+import re
 import subprocess
 import time
 
@@ -157,3 +158,82 @@ def http_health_check(runner=mnexec_runner):
     """Fixed h1 -> h2 check; replaces the old `h1 python3 mininet_interface.py`."""
     rc, out, err = runner(["python3", "network/health_check.py"])
     return {"ok": rc == 0, "stdout": out.strip(), "error": err.strip() or None}
+
+
+# ---- Runner for P1's Attack Agent ------------------------------------------
+# attack_agent.run_attack(..., runner=agent_nmap_runner) makes the agent run on
+# the VM (where it can reach the Claude API) while every nmap command is
+# re-validated here and executed INSIDE h1. Defense in depth: the agent already
+# builds fixed command templates; this refuses anything outside them.
+LAB_NET = ipaddress.ip_network("10.0.0.0/24")
+_NMAP_FLAGS = {"-n", "-sn", "-Pn", "-sS", "-sT", "-sV", "--version-light", "--send-ip"}
+_PORTS_RE = re.compile(r"^\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*$")
+
+
+def validate_agent_nmap_command(cmd):
+    """Raise ValidationError unless cmd is one of the agent's approved nmap shapes."""
+    if not isinstance(cmd, (list, tuple)) or len(cmd) < 3 or not all(isinstance(c, str) for c in cmd):
+        raise ValidationError("command must be a list of strings")
+    if cmd[0] != "nmap":
+        raise ValidationError(f"only nmap may run, got {cmd[0]!r}")
+    i = 1
+    while i < len(cmd) - 1:                     # last item is the target
+        tok = cmd[i]
+        if tok in _NMAP_FLAGS:
+            i += 1
+            continue
+        if i + 1 >= len(cmd) - 1:
+            raise ValidationError(f"flag {tok!r} is missing its value")
+        val = cmd[i + 1]
+        if tok == "--top-ports" and val.isdigit() and 1 <= int(val) <= 1000:
+            pass
+        elif tok == "-p" and _PORTS_RE.match(val):
+            pass
+        elif tok == "--exclude" and all(_is_ipv4(x) for x in val.split(",")):
+            pass
+        elif tok == "-oX" and val == "-":
+            pass
+        else:
+            raise ValidationError(f"nmap option not approved: {tok} {val}")
+        i += 2
+    target = cmd[-1]
+    if "/" in target:
+        try:
+            net = ipaddress.ip_network(target, strict=False)
+        except ValueError:
+            raise ValidationError(f"invalid subnet: {target!r}")
+        if net.version != 4 or not net.subnet_of(LAB_NET):
+            raise ValidationError(f"subnet {target} is outside the lab {LAB_NET}")
+    else:
+        validate_target(target)                 # single host: lab allowlist
+    return list(cmd)
+
+
+def _is_ipv4(text):
+    try:
+        ipaddress.IPv4Address(text)
+        return True
+    except ValueError:
+        return False
+
+
+def agent_nmap_runner(cmd):
+    """Runner hook for attack_agent: validate, run in h1, return stdout.
+    Raises attack_agent.ToolError so the agent reports the problem to the LLM."""
+    try:
+        from attack_agent import ToolError
+    except ImportError:
+        ToolError = RuntimeError
+    try:
+        validate_agent_nmap_command(cmd)
+    except ValidationError as e:
+        raise ToolError(f"REJECTED by lab interface: {e}")
+    try:
+        rc, out, err = mnexec_runner(list(cmd))
+    except Exception as e:
+        raise ToolError(f"could not run inside h1: {e}")
+    if rc == 124:
+        raise ToolError(f"nmap timed out after {SCAN_TIMEOUT}s")
+    if rc != 0:
+        raise ToolError(f"nmap exited with {rc}: {err.strip()[:300]}")
+    return out
