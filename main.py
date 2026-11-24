@@ -84,6 +84,12 @@ def stage_monitor(since=None, force_samples=False):
         else:
             good.append(a)
     print(f"[monitor] source={source}: {len(good)} alert(s)")
+    if source == "monitor_agent":
+        try:
+            import monitor_agent
+            print(f"[monitor] engine={monitor_agent.LAST_RUN['engine']}", *monitor_agent.LAST_RUN["notes"], sep="  ")
+        except Exception:
+            pass
     logger.log_event("main", "stage_end", {"stage": "monitor", "source": source,
                                            "alerts": len(good), "rejected": len(alerts) - len(good)})
     return good
@@ -116,6 +122,7 @@ def main(argv=None):
     ap.add_argument("--max-steps", type=int, default=None, help="limit on scan runs")
     args = ap.parse_args(argv)
     use_llm = args.llm and not args.mock
+    os.environ["MONITOR_USE_LLM"] = "1" if use_llm else "0"      # monitor_agent adds its Claude analyst only with --llm
     print(f"[main] mode: {'LLM (Claude)' if use_llm else 'scripted (no LLM, no API key needed)'}")
 
     started = logger.now_iso()
