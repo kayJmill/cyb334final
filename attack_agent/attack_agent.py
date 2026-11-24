@@ -356,7 +356,7 @@ def parse_nmap_xml(xml_text: str) -> list[dict[str, Any]]:
 
 
 def tool_ping_sweep(args: dict[str, Any], runner: Callable[[list[str]], str]) -> tuple[str, list[dict[str, Any]]]:
-    cmd = ["nmap", "-n", "-sn", *_exclude_args(), "-oX", "-", args["target"]]
+    cmd = ["nmap", "-n", "-sn", "--send-ip", *_exclude_args(), "-oX", "-", args["target"]]
     return " ".join(cmd), parse_nmap_xml(runner(cmd))
 
 

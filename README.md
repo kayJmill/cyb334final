@@ -1,140 +1,144 @@
-# Response Agent (`response_agent.py`)
+# CYB 334 Final Project: Agentic Network Pen-Testing (Track A)
 
-CYB 334 Final Project — Track A (Agentic Network Pen-Testing). Owner: Person 3 (Response).
+Three agents run an **attack -> detect -> respond** cycle inside an isolated Mininet lab.
+The attack and response agents use Claude with tool-calling; each has a rule-based fallback so
+the pipeline also runs with no API key. All traffic stays inside the lab; nothing touches real hosts.
 
-```
-Attack Agent ──► Monitoring Agent (Snort3) ──► Response Agent
-                                                 │
-                         alert JSON ─────────────┘
-                                                 ├─ Claude API (tool-calling)
-                                                 │    ├─ get_source_history  ← reads its own past decisions
-                                                 │    └─ submit_decision     ← structured answer
-                                                 ├─ validate against allowed actions + guardrails
-                                                 ├─ simulate response (iptables rule shown, never run)
-                                                 └─ log everything → logs/response_decisions.jsonl
-```
+> **Lab-only rule:** No scanning of campus, internet, or personal devices. Current scope is
+> reconnaissance and detection only. Blocking is simulated, never applied.
 
-## What it does
+## Team and ownership
 
-1. Accepts a security alert in the team format and checks it (required fields, valid IPs, valid severity).
-2. Sends the alert to Claude with two tools. Claude first calls `get_source_history` to see what this agent
-   decided about the same source IP before, then answers through `submit_decision`.
-   **This is the "agentic" part:** a second or third alert from the same attacker is judged using the agent's
-   own earlier output, not a fixed script.
-3. Validates the decision: the action must be on the allow-list, the risk level must be valid, a reason must be
-   given. Blocking is refused for protected IPs, IPs outside the lab subnet, and Low-risk alerts. Anything that
-   fails is downgraded to `escalate_to_human`, and the problem is logged.
-4. Simulates the response. For a block it records the `iptables` rule it *would* apply inside Mininet and adds
-   the IP to `logs/simulated_blocklist.json`. Nothing is executed.
-5. Logs the alert, every tool call, the raw LLM answer, validation problems and the final decision.
-
-### Allowed actions
-
-| Action | Meaning |
-|---|---|
-| `log_only` | Record only; benign/low-risk noise |
-| `increase_monitoring` | Put the source on a watch list |
-| `rate_limit_source` | Simulated throttling of the source |
-| `simulate_block_source` | Simulated DROP rule for the source (lab only) |
-| `escalate_to_human` | Hand to an analyst |
-
-## Alert format (input)
-
-Required: `source_ip`, `destination_ip`, `alert_type`, `severity` (`low|medium|high|critical`).
-Optional extra fields (passed to the LLM as evidence): `timestamp`, `snort_sid`, `message`, `evidence`, `alert_id`.
-
-```json
-{
-  "source_ip": "10.0.0.1",
-  "destination_ip": "10.0.0.2",
-  "alert_type": "Port Scan",
-  "severity": "medium",
-  "message": "TCP SYN scan detected: 120 ports probed in 4 seconds",
-  "evidence": {"ports_probed": 120, "window_seconds": 4}
-}
-```
-
-## Decision format (output)
-
-```json
-{
-  "alert_id": "2a7e2581",
-  "classification": "Suspicious reconnaissance",
-  "risk_level": "Medium",
-  "recommended_action": "increase_monitoring",
-  "reason": "120 ports probed in 4 s from 10.0.0.1; no earlier alerts from this source.",
-  "confidence": 0.8,
-  "simulated_response": {"action": "increase_monitoring", "executed": false, "status": "simulated"},
-  "engine": "llm:claude-sonnet-5-5"
-}
-```
-
-## Setup
-
-Requires Python 3.10+.
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-export ANTHROPIC_API_KEY=sk-ant-...        # your key; do NOT commit it
-```
-
-Optional environment variables (see `.env.example`):
-
-| Variable | Default | Purpose |
+| Person | Role | Files |
 |---|---|---|
-| `CLAUDE_MODEL` | `claude-sonnet-5-5` | Model used for decisions |
-| `LAB_SUBNET` | `10.0.0.0/8` | Blocks outside this subnet are refused |
-| `PROTECTED_IPS` | *(none)* | Comma-separated IPs never to block (e.g. IDS host) |
-| `RESPONSE_LOG_DIR` | `./logs` | Where logs are written |
-| `RESPONSE_HISTORY_SINCE` | *(none)* | ISO timestamp; earlier decisions are ignored when judging repeat offenders (`main.py` sets it to the run's start) |
+| P1 Nykhirie | Attack Agent | `attack_agent/attack_agent.py` (+ its README and tests) |
+| P2 Kate | Monitoring | Snort rules (`snort/`) |
+| P3 Kaylen | Response Agent | `response_agent.py`, `test_response_agent.py`, `README_response_agent.md` |
+| P4 Sam | Integration | `network/`, `shared/`, `main.py`, `logger.py`, `monitor_fallback.py`, `snort/` setup, `tests/` |
 
-## Running
+## Lab network
+
+| Host | IP | Role |
+|---|---|---|
+| h1 | 10.0.0.1 | Attacker (scans run from here) |
+| h2 | 10.0.0.2 | Web server (HTTP on port 80, returns `Hello from Host 2`) |
+| h3 | 10.0.0.3 | Third lab host |
+| s1 | n/a | Open vSwitch. Snort captures on `s1-eth1` (h1's link, sees traffic to h2 and h3) |
+
+## Pipeline
+
+```
+attack agent (P1) -> Mininet lab (h1 -> h2/h3) -> Snort3 -> monitor (alert grouping) -> response agent (P3)
+                                  main.py runs the stages in order; logger.py merges the logs
+```
+
+- Scans reach the lab only through `network/mininet_interface.py` (approved operations,
+  lab targets only, validation).
+- Snort writes one alert per packet. `monitor_fallback.py` groups them into one alert per
+  activity (ping sweep, port scan, service scan) in the shared format from `shared/schemas.py`.
+- If no Snort output exists, `main.py` falls back to `shared/sample_alerts.json`.
+
+## Repo layout
+
+```
+main.py                  Runs attack -> monitor -> response, prints the merged timeline
+logger.py                log_event() and build_timeline() (logs/timeline.txt)
+monitor_fallback.py      Groups Snort JSON alerts into one alert per activity
+response_agent.py        P3's response agent
+test_response_agent.py   P3's tests
+attack_agent/            P1's attack agent
+network/
+  topology.py            Builds the Mininet lab (h1, h2, h3, s1) and opens the CLI
+  mininet_interface.py   The ONLY way agents touch the lab
+  health_check.py        Fixed HTTP check h1 -> h2
+shared/                  schemas.py and sample_alerts.json
+snort/                   run_snort.sh, rule files, snort/README.md
+tests/                   Offline tests (no Mininet, root or API key needed)
+logs/                    Run logs (git-ignored)
+```
+
+## Setup (Ubuntu VM)
 
 ```bash
-# One alert
-python3 response_agent.py sample_alerts/01_port_scan.json
-
-# All sample alerts in order (shows history-based escalation)
-python3 response_agent.py sample_alerts/
-
-# From the Monitoring Agent through a pipe (JSON object, JSON list, or JSON Lines)
-python3 monitoring_agent.py | python3 response_agent.py -
-
-# Ask a human before any simulated block is recorded
-python3 response_agent.py sample_alerts/ --require-approval
-
-# No API key / offline: transparent rule-based engine, same output format
-python3 response_agent.py sample_alerts/ --mock
+sudo apt update
+sudo apt install -y mininet openvswitch-switch nmap python3-pip git
+git clone https://github.com/kayJmill/cyb334final.git cyb334final
+cd cyb334final
 ```
 
-Without `ANTHROPIC_API_KEY`, or if the API call fails, the agent automatically falls back to the rule-based
-engine and says so in the output and in the log (`engine`, `engine_note`), so the live demo keeps working.
+The Claude API path also needs `pip install anthropic`. Already cloned? Run `git pull` at the start of every session.
 
-### Calling it from another agent
+## Running the demo (scripted, no API key)
 
-```python
-from response_agent import respond_to_alert
+Always run from the project root. Start with clean logs:
 
-record = respond_to_alert(alert_dict)          # full logged record
-print(record["decision"]["recommended_action"])
+```bash
+rm -f logs/*.jsonl logs/*.txt logs/simulated_blocklist.json
 ```
+
+**Terminal 1: start the lab**
+
+```bash
+sudo python3 network/topology.py
+```
+
+At the `mininet>` prompt, start the web server on h2 (redo this every time the lab restarts):
+
+```
+mininet> h2 mkdir -p /tmp/h2web
+mininet> h2 echo "Hello from Host 2" > /tmp/h2web/index.html
+mininet> h2 python3 -m http.server 80 --directory /tmp/h2web > /tmp/h2.log 2>&1 &
+mininet> h1 python3 network/health_check.py
+```
+
+Expected: `HTTP check passed: Hello from Host 2`. If startup fails with
+`RTNETLINK answers: File exists`, run `sudo mn -c`. Leave the lab with `exit`.
+
+**Terminal 2: start Snort on h1's link.** See `snort/README.md` for the exact command.
+
+**Terminal 3: run the pipeline**
+
+```bash
+sudo python3 main.py
+```
+
+Read the result with `cat logs/timeline.txt`.
+
+Useful flags: `--skip-attack` (no scans), `--sample-alerts` (use sample alerts instead of
+Snort), `--target`, `--max-steps`. Safe backup if the lab fails:
+
+```bash
+python3 main.py --skip-attack --sample-alerts
+```
+
+## Claude (API) mode
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...      # never commit this
+sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 main.py --llm
+```
+
+(`sudo -E` is ignored on some setups, so pass the key with `env`.)
 
 ## Tests
 
 ```bash
-python3 -m pytest -v
+for f in tests/test_*.py; do echo "== $f"; python3 $f | tail -1; done
+python3 -m pytest test_response_agent.py -q -p no:typeguard
 ```
 
-The tests fake the Claude client, so they need no API key. They cover alert validation, the tool-calling loop,
-history being fed back to the LLM, allow-list enforcement, protected/out-of-subnet IP guardrails, simulated (not
-executed) blocking, human rejection of a block, and API-failure fallback.
+## Status
 
-Each `main.py` run only counts repeats within that run (via `RESPONSE_HISTORY_SINCE`), so old logs don't skew the demo. Standalone, you can still start clean with `rm -rf logs/`.
+| Component | State |
+|---|---|
+| Mininet topology, approved scan interface | Done, verified on the real lab |
+| Shared schemas, logger, `main.py` | Done |
+| Attack agent (P1) | Done. Rule-based path run live; Claude path needs an API key |
+| Alert grouping (`monitor_fallback.py`) | Done, tested offline |
+| Snort rules | Port-scan detection verified live; tuned rules pending live validation |
+| Response agent (P3) | Done. Rule-based path run; Claude path needs an API key |
 
-## Limitations
+## Git workflow
 
-- Blocking is simulated only; no firewall rules are applied (MVP scope agreed by the team).
-- Source history is per-IP from this agent's own log; it does not correlate across different source IPs.
-- The rule-based fallback is deliberately simple and is not the agentic path; the log marks which engine decided.
+- `git pull` before you start, then `git add`, `git commit`, `git push` when done.
+- Only edit your own files. Ask the file's owner before changing someone else's.
