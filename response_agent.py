@@ -153,9 +153,15 @@ def append_log(record: dict[str, Any]) -> None:
 
 
 def get_source_history(source_ip: str, limit: int = 10) -> list[dict[str, Any]]:
-    """Read previous decisions for source_ip from the decision log (newest first)."""
+    """Read previous decisions for source_ip from the decision log (newest first).
+
+    If RESPONSE_HISTORY_SINCE is set (ISO timestamp, e.g. the start of the current
+    pipeline run), older decisions are ignored, so each demo run starts clean
+    without deleting any logs.
+    """
     if not DECISION_LOG.exists():
         return []
+    since = os.environ.get("RESPONSE_HISTORY_SINCE", "")
     history = []
     with DECISION_LOG.open(encoding="utf-8") as fh:
         for line in fh:
@@ -164,6 +170,8 @@ def get_source_history(source_ip: str, limit: int = 10) -> list[dict[str, Any]]:
             except json.JSONDecodeError:
                 continue
             if rec.get("alert", {}).get("source_ip") != source_ip:
+                continue
+            if since and str(rec.get("timestamp", "")) < since:
                 continue
             dec = rec.get("decision", {})
             history.append(
