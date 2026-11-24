@@ -1,7 +1,7 @@
 # lab_detect.rules - TUNED ("after"). IPv4 lab traffic only (10.0.0.0/24), priorities set.
 # Run:  sudo ./snort/run_snort.sh snort/lab_detect.rules
 # Check syntax first:  sudo snort -c /usr/local/etc/snort/snort.lua -R snort/lab_detect.rules -T
-# UNTESTED on the live VM when written: fix any syntax error Snort reports, then re-run.
+# Live-tested 11/30: ping sweep and port scan rules fire; service-scan rule revised (rev:2) after a live miss.
 
 # Ping sweep: 2+ ICMP echo requests from one source within 5 s. (The converter then checks for
 # 2+ distinct targets; one host pinged repeatedly is reported as low-severity icmp_echo.)
@@ -11,5 +11,7 @@ alert icmp 10.0.0.0/24 any -> 10.0.0.0/24 any ( msg:"LAB ping sweep (ICMP echo b
 # Port scan: more than 15 TCP SYNs from one source within 5 s (normal connections stay below this).
 alert tcp 10.0.0.0/24 any -> 10.0.0.0/24 any ( msg:"LAB TCP SYN port scan"; flags:S; detection_filter:track by_src, count 15, seconds 5; priority:2; sid:1000202; rev:2; )
 
-# Service scan: nmap's version-detection HTTP probe string (seen in h2's web log).
-alert tcp 10.0.0.0/24 any -> 10.0.0.0/24 80 ( msg:"LAB nmap service probe (HTTP)"; content:"nmaplowercheck"; priority:2; sid:1000203; rev:1; )
+# Service scan: nmap -sV sends a bare "GET / HTTP/1.0" with NO headers (blank line right after the request line).
+# Normal clients (browser, curl, our health check) send HTTP/1.1 or add headers, so they do not match.
+# Verified from h2's web log on the live lab: version-scan requests are "GET / HTTP/1.0".
+alert tcp 10.0.0.0/24 any -> 10.0.0.0/24 80 ( msg:"LAB nmap service probe (HTTP)"; content:"GET / HTTP/1.0|0d 0a 0d 0a|"; priority:2; sid:1000203; rev:2; )
