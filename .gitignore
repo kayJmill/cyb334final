@@ -5,3 +5,7 @@ logs/*.jsonl
 snort/logs/
 *.bak
 .pytest_cache/
+logs/*.txt
+logs/simulated_blocklist.json
+logs/*.txt
+logs/simulated_blocklist.json
