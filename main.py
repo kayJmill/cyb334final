@@ -2,9 +2,9 @@
 """
 main.py - runs the whole pipeline:  Attack -> Monitor -> Response   (P4)
 
-    python3 main.py --skip-attack --mock      # no lab, no API key: test the plumbing
-    sudo -E python3 main.py --mock            # real scans in the lab, rule-based planners
-    sudo -E python3 main.py                   # real scans + Claude (needs ANTHROPIC_API_KEY)
+    python3 main.py --skip-attack --sample-alerts   # no lab, no Snort: test the plumbing
+    sudo python3 main.py                            # real scans + Snort alerts, scripted (no LLM)
+    sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 main.py --llm   # let Claude decide
 
 Needs the Mininet lab running (network/topology.py) for the attack stage.
 The MONITOR stage is a PLACEHOLDER until P2's agent exists. Contract for P2:
@@ -47,14 +47,34 @@ def stage_attack(target, use_llm, max_steps):
     return report
 
 
-def stage_monitor():
-    """PLACEHOLDER monitoring. Returns a list of alert dicts (shared format)."""
+def stage_monitor(since=None, force_samples=False):
+    """Alerts for the response stage. Order: monitor_agent.py (P2) -> monitor_fallback.py (Snort JSON) -> samples.
+    Contract: get_new_alerts(since=None) -> list of alert dicts in the shared/schemas.py format."""
     logger.log_event("main", "stage_start", {"stage": "monitor"})
-    try:
-        import monitor_agent
-        alerts, source = monitor_agent.get_new_alerts(), "monitor_agent"
-    except (ImportError, AttributeError):
+    alerts, source = None, None
+    if not force_samples:
+        for name in ("monitor_agent", "monitor_fallback"):
+            try:
+                fn = __import__(name).get_new_alerts
+            except (ImportError, AttributeError) as exc:
+                if not isinstance(exc, ModuleNotFoundError) or exc.name != name:
+                    print(f"[main] could not use {name}: {exc}", file=sys.stderr)
+                continue
+            try:
+                try:
+                    alerts = fn(since=since)
+                except TypeError:
+                    alerts = fn()
+            except Exception as exc:
+                print(f"[main] {name} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                logger.log_event("main", "stage_error", {"stage": "monitor", "source": name, "error": str(exc)})
+                continue
+            source = name
+            break
+    if alerts is None:
         alerts, source = json.loads(SAMPLE_ALERTS.read_text()), "PLACEHOLDER sample_alerts.json"
+    elif not alerts:
+        print(f"[main] {source} found no alerts. Was Snort running during the scans?", file=sys.stderr)
     import schemas
     good = []
     for a in alerts:
@@ -63,6 +83,7 @@ def stage_monitor():
             logger.log_event("main", "alert_rejected", {"alert_id": a.get("alert_id"), "errors": errors})
         else:
             good.append(a)
+    print(f"[monitor] source={source}: {len(good)} alert(s)")
     logger.log_event("main", "stage_end", {"stage": "monitor", "source": source,
                                            "alerts": len(good), "rejected": len(alerts) - len(good)})
     return good
@@ -87,14 +108,18 @@ def stage_response(alerts, use_llm):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="CYB 334 pipeline: attack -> monitor -> response")
     ap.add_argument("--target", default="10.0.0.0/24", help="lab host or subnet to scan")
-    ap.add_argument("--mock", action="store_true", help="rule-based planners, no LLM / API key")
+    ap.add_argument("--llm", action="store_true", help="let Claude decide (needs ANTHROPIC_API_KEY); default is scripted")
+    ap.add_argument("--mock", action="store_true", help="(kept for compatibility) scripted, no LLM; this is the default")
+    ap.add_argument("--sample-alerts", action="store_true", help="use shared/sample_alerts.json instead of Snort")
+    ap.add_argument("--all-alerts", action="store_true", help="read ALL alerts in the Snort file, not just ones after this run started (use after stopping Snort)")
     ap.add_argument("--skip-attack", action="store_true", help="skip scans (no lab needed)")
     ap.add_argument("--max-steps", type=int, default=None, help="limit on scan runs")
     args = ap.parse_args(argv)
-    use_llm = not args.mock
+    use_llm = args.llm and not args.mock
+    print(f"[main] mode: {'LLM (Claude)' if use_llm else 'scripted (no LLM, no API key needed)'}")
 
     started = logger.now_iso()
-    logger.log_event("main", "pipeline_start", {"target": args.target, "mock": args.mock,
+    logger.log_event("main", "pipeline_start", {"target": args.target, "llm": use_llm,
                                                 "skip_attack": args.skip_attack})
     if not args.skip_attack:
         try:
@@ -102,7 +127,7 @@ def main(argv=None):
         except Exception as exc:                       # keep going so the demo can still show later stages
             print(f"[main] attack stage failed: {type(exc).__name__}: {exc}", file=sys.stderr)
             logger.log_event("main", "stage_error", {"stage": "attack", "error": f"{type(exc).__name__}: {exc}"})
-    alerts = stage_monitor()
+    alerts = stage_monitor(since=None if args.all_alerts else started, force_samples=args.sample_alerts)
     stage_response(alerts, use_llm)
     logger.log_event("main", "pipeline_end", {})
 

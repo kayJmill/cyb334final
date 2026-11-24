@@ -1,0 +1,6 @@
+# rules_v1.rules - BASELINE ("before"): naive first attempt. Used for the before/after comparison.
+# Known weaknesses (verify when you run it): alerts on EVERY SYN (false positives on normal
+# connections), no service-scan rule, ICMP only (misses ARP-based sweeps).
+# Run:  sudo ./snort/run_snort.sh snort/rules_v1.rules
+alert icmp 10.0.0.0/24 any -> 10.0.0.0/24 any ( msg:"LAB ping sweep (ICMP echo)"; itype:8; priority:3; sid:1000201; rev:1; )
+alert tcp 10.0.0.0/24 any -> 10.0.0.0/24 any ( msg:"LAB TCP SYN port scan"; flags:S; priority:2; sid:1000202; rev:1; )
