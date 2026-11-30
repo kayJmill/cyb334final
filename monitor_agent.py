@@ -47,7 +47,10 @@ Rules:
 - Call get_host_context for a source IP when you want to see related activity.
 - If the same source does a sweep, then port scans, then service scans, name it ONE campaign
   (for example "recon campaign from 10.0.0.1"); otherwise leave campaign empty.
-- Set needs_human_review true if the pattern is unusual, escalating or you are unsure.
+- Set needs_human_review true ONLY for activity that is escalating or large: a port or service scan that follows
+  a ping sweep from the same source, a scan with hundreds of events, or a pattern you cannot explain from the data.
+  Isolated, small or routine alerts (a single ping sweep, a one-packet probe) get false. Most alerts should be false;
+  a flag that is always on carries no information.
 - You may raise a severity by one level only with a reason in reasoning. Never lower it.
 - Keep summary under 250 characters. You can only submit findings; you cannot block or change anything.
 Finish by calling submit_findings once, with one entry for every alert_id you were given."""
