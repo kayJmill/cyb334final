@@ -1,7 +1,7 @@
 # CYB 334 Final Project: Agentic Network Pen-Testing (Track A)
 
 Three agents run an **attack -> detect -> respond** cycle inside an isolated Mininet lab.
-The attack and response agents use Claude with tool-calling; each has a rule-based fallback so
+The attack, monitor and response agents all use Claude with tool-calling; each has a rule-based fallback so
 the pipeline also runs with no API key. All traffic stays inside the lab; nothing touches real hosts.
 
 > **Lab-only rule:** No scanning of campus, internet, or personal devices. Current scope is
@@ -72,7 +72,7 @@ cd cyb334final
 
 The Claude API path also needs `pip install anthropic`. Already cloned? Run `git pull` at the start of every session.
 
-## Running the demo (scripted, no API key)
+## Running the demo
 
 Always run from the project root. Start with clean logs:
 
@@ -98,36 +98,38 @@ mininet> h1 python3 network/health_check.py
 Expected: `HTTP check passed: Hello from Host 2`. If startup fails with
 `RTNETLINK answers: File exists`, run `sudo mn -c`. Leave the lab with `exit`.
 
-**Terminal 2: start Snort on h1's link.** See `snort/README.md` for the exact command.
+**Terminal 2: start Snort on h1's link** with the tuned rules. Wait for it to say it is commencing packet processing:
 
-**Terminal 3: run the pipeline**
+```bash
+sudo ./snort/run_snort.sh snort/lab_detect.rules
+```
+
+**Terminal 3: run the pipeline with Claude** (needs an API key, see below):
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...      # never commit this
+sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" PYTHONPATH="$HOME/.local/lib/python3.14/site-packages" python3 main.py --llm
+```
+
+Setup notes for Claude mode:
+
+- It needs `pip install anthropic`. If that puts the package in your user folder, `sudo` cannot see it, so keep the `PYTHONPATH` part (match your Python version).
+- `sudo -E` is ignored on some setups, so the key is passed with `env`.
+- Expect about 75 seconds. The top line says `mode: LLM (Claude)`, the attack lines start with the model name, and the monitor line says `engine=llm`.
+
+Read the result with `cat logs/timeline.txt` and `cat logs/monitor_findings.jsonl`.
+
+**No API key? Run the rule-based version** (same pipeline, no Claude):
 
 ```bash
 sudo python3 main.py
 ```
 
-Read the result with `cat logs/timeline.txt`.
-
-Useful flags: `--skip-attack` (no scans), `--sample-alerts` (use sample alerts instead of
+Useful flags: `--llm` (use Claude), `--skip-attack` (no scans), `--sample-alerts` (use sample alerts instead of
 Snort), `--target`, `--max-steps`. Safe backup if the lab fails:
 
 ```bash
 python3 main.py --skip-attack --sample-alerts
-```
-
-## Claude (API) mode
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...      # never commit this
-sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 main.py --llm
-```
-
-(`sudo -E` is ignored on some setups, so pass the key with `env`.)
-If `pip install anthropic` put the package in your user folder, `sudo` cannot see it. Add
-`PYTHONPATH="$HOME/.local/lib/python3.14/site-packages"` (match your Python version) to the `env` list:
-
-```bash
-sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" PYTHONPATH="$HOME/.local/lib/python3.14/site-packages" python3 main.py --llm
 ```
 
 ## Tests
