@@ -12,9 +12,9 @@ the pipeline also runs with no API key. All traffic stays inside the lab; nothin
 | Person | Role | Files |
 |---|---|---|
 | P1 Nykhirie | Attack Agent | `attack_agent/attack_agent.py` (+ its README and tests) |
-| P2 Kate | Monitoring | Snort rules (`snort/`) |
+| P2 Kate | Monitoring | Completed by P4 (see `monitor_agent.py`, `snort/`) |
 | P3 Kaylen | Response Agent | `response_agent.py`, `test_response_agent.py`, `README_response_agent.md` |
-| P4 Sam | Integration | `network/`, `shared/`, `main.py`, `logger.py`, `monitor_fallback.py`, `snort/` setup, `tests/` |
+| P4 Sam | Integration | `network/`, `shared/`, `main.py`, `logger.py`, `monitor_agent.py`, `monitor_fallback.py`, `snort/` rules and setup, `tests/` |
 
 ## Lab network
 
@@ -34,8 +34,11 @@ attack agent (P1) -> Mininet lab (h1 -> h2/h3) -> Snort3 -> monitor (alert group
 
 - Scans reach the lab only through `network/mininet_interface.py` (approved operations,
   lab targets only, validation).
-- Snort writes one alert per packet. `monitor_fallback.py` groups them into one alert per
-  activity (ping sweep, port scan, service scan) in the shared format from `shared/schemas.py`.
+- Snort writes one alert per packet. `monitor_agent.py` is the monitoring agent. Its rule-based core
+  (`monitor_fallback.py`) groups them into one alert per activity (ping sweep, port scan, service scan)
+  in the shared format from `shared/schemas.py`. With `--llm`, a Claude analyst adds a summary, links
+  related alerts into a campaign, and flags alerts for human review. It cannot create alerts, lower a
+  severity or invent IPs (checked in code); on any problem the rule-based alerts are used unchanged.
 - If no Snort output exists, `main.py` falls back to `shared/sample_alerts.json`.
 
 ## Repo layout
@@ -43,7 +46,8 @@ attack agent (P1) -> Mininet lab (h1 -> h2/h3) -> Snort3 -> monitor (alert group
 ```
 main.py                  Runs attack -> monitor -> response, prints the merged timeline
 logger.py                log_event() and build_timeline() (logs/timeline.txt)
-monitor_fallback.py      Groups Snort JSON alerts into one alert per activity
+monitor_agent.py         Monitoring agent: rule-based core + optional Claude analyst
+monitor_fallback.py      Rule-based grouping of Snort JSON alerts (used by monitor_agent)
 response_agent.py        P3's response agent
 test_response_agent.py   P3's tests
 attack_agent/            P1's attack agent
@@ -119,6 +123,12 @@ sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" python3 main.py --llm
 ```
 
 (`sudo -E` is ignored on some setups, so pass the key with `env`.)
+If `pip install anthropic` put the package in your user folder, `sudo` cannot see it. Add
+`PYTHONPATH="$HOME/.local/lib/python3.14/site-packages"` (match your Python version) to the `env` list:
+
+```bash
+sudo env ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" PYTHONPATH="$HOME/.local/lib/python3.14/site-packages" python3 main.py --llm
+```
 
 ## Tests
 
@@ -133,10 +143,11 @@ python3 -m pytest test_response_agent.py -q -p no:typeguard
 |---|---|
 | Mininet topology, approved scan interface | Done, verified on the real lab |
 | Shared schemas, logger, `main.py` | Done |
-| Attack agent (P1) | Done. Rule-based path run live; Claude path needs an API key |
-| Alert grouping (`monitor_fallback.py`) | Done, tested offline |
-| Snort rules | Port-scan detection verified live; tuned rules pending live validation |
-| Response agent (P3) | Done. Rule-based path run; Claude path needs an API key |
+| Attack agent (P1) | Done. Rule-based and Claude paths both run live |
+| Snort rules | `snort/lab_detect.rules` live-tested: detects all 3 scan types; normal HTTP gives 0 alerts (baseline `rules_v1.rules`: 2 of 3 types, 1 false positive) |
+| Monitoring agent (`monitor_agent.py`) | Done. Rule-based and Claude analyst paths both run live, guardrails tested offline |
+| Response agent (P3) | Done. Rule-based and Claude paths both run live |
+| Full pipeline with Claude (`--llm`) | Run live end to end |
 
 ## Git workflow
 
